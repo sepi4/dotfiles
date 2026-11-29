@@ -2,6 +2,7 @@
 local awful = require("awful")
 local gears = require("gears")
 local menubar = require("menubar")
+local naughty = require("naughty")
 local hotkeys_popup = require("awful.hotkeys_popup")
 
 local client = client
@@ -17,16 +18,48 @@ local function mk(mods, key, fn, desc, group)
 	return awful.key(mods, key, fn, { description = desc, group = group })
 end
 
+local volume_notification
+local volume_changes = {}
+
+local function apply_volume_change()
+	local change = volume_changes[1]
+	-- Keep each change and its readback together during key repeat.
+	awful.spawn.easy_async_with_shell(change .. " && pamixer --get-volume-human", function(stdout, _, _, exit_code)
+		local status = stdout:match("^%s*(.-)%s*$")
+		if exit_code == 0 and (status == "muted" or status:match("^%d+%%$")) then
+			volume_notification = naughty.notify({
+				title = "Volume",
+				text = status == "muted" and "Muted" or status,
+				position = "top_right",
+				timeout = 1.5,
+				replaces_id = volume_notification and volume_notification.id,
+			})
+		end
+
+		table.remove(volume_changes, 1)
+		if #volume_changes > 0 then
+			apply_volume_change()
+		end
+	end)
+end
+
+local function change_volume(change)
+	volume_changes[#volume_changes + 1] = change
+	if #volume_changes == 1 then
+		apply_volume_change()
+	end
+end
+
 local globalkeys = gears.table.join(
 	-- Media keys
 	mk({}, "XF86AudioMute", function()
-		os.execute("pamixer -t")
+		change_volume("pamixer -t")
 	end, "toggle mute", "media"),
 	mk({}, "XF86AudioRaiseVolume", function()
-		os.execute("pamixer -i 5")
+		change_volume("wpctl set-volume --limit 2.0 @DEFAULT_AUDIO_SINK@ 5%+")
 	end, "raise volume", "media"),
 	mk({}, "XF86AudioLowerVolume", function()
-		os.execute("pamixer -d 5")
+		change_volume("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-")
 	end, "lower volume", "media"),
 
 	-- Screenshots
